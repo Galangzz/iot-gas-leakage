@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <LiquidCrystal.h>
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
@@ -13,9 +14,19 @@ const int GREEN_PIN = 4;
 const int BUZZER_PIN = 5;
 const int SENSOR_GAS = 34; // VP / ADC1_CH0
 
+// --- Pin LCD 16x2 (mode 4-bit) ---
+const int LCD_RS = 13;
+const int LCD_EN = 14;
+const int LCD_D4 = 27;
+const int LCD_D5 = 26;
+const int LCD_D6 = 25;
+const int LCD_D7 = 33;
+
+LiquidCrystal lcd(LCD_RS, LCD_EN, LCD_D4, LCD_D5, LCD_D6, LCD_D7);
+
 // --- Threshold default ---
-const int DEFAULT_THRESHOLD_ON = 3350;
-const int DEFAULT_THRESHOLD_OFF = 3300;
+const int DEFAULT_THRESHOLD_ON = 2650;
+const int DEFAULT_THRESHOLD_OFF = 2600;
 
 int thresholdOn = DEFAULT_THRESHOLD_ON;
 int thresholdOff = DEFAULT_THRESHOLD_OFF;
@@ -219,6 +230,19 @@ void publishData(int raw, int avg)
   mqtt.publish(TOPIC_DATA, buf, false);
 }
 
+void updateLcd(int avg)
+{
+  char line1[17];
+  snprintf(line1, sizeof(line1), "Status: %-8s", statusName(gasState.status));
+  lcd.setCursor(0, 0);
+  lcd.print(line1);
+
+  char line2[17];
+  snprintf(line2, sizeof(line2), "Avg:%4d ON:%4d", avg, thresholdOn);
+  lcd.setCursor(0, 1);
+  lcd.print(line2);
+}
+
 void setup()
 {
   Serial.begin(115200);
@@ -229,6 +253,13 @@ void setup()
 
   digitalWrite(RED_PIN, LOW);
   digitalWrite(GREEN_PIN, LOW);
+
+  lcd.begin(16, 2);
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Gas Detector");
+  lcd.setCursor(0, 1);
+  lcd.print("MQ-5 starting");
 
   loadThresholds();
 
@@ -259,6 +290,20 @@ void setup()
 void loop()
 {
   unsigned long now = millis();
+
+  static bool wifiInfoLogged = false;
+  if (WiFi.status() == WL_CONNECTED && !wifiInfoLogged)
+  {
+    wifiInfoLogged = true;
+    WiFi.setSleep(false); // harus setelah WiFi start, kalau tidak diabaikan
+    Serial.printf("WiFi OK: ssid=%s ip=%s gw=%s rssi=%d\n",
+                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
+                  WiFi.gatewayIP().toString().c_str(), WiFi.RSSI());
+  }
+  else if (WiFi.status() != WL_CONNECTED)
+  {
+    wifiInfoLogged = false;
+  }
 
   connectWifi(now);
   connectMqtt(now);
@@ -297,6 +342,8 @@ void loop()
     Serial.print(gasAvg);
     Serial.print("  status=");
     Serial.println(statusName(gasState.status));
+
+    updateLcd(gasAvg);
 
     if (mqtt.connected())
       publishData(gasRaw, gasAvg);
